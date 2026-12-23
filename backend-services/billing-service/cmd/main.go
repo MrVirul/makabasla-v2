@@ -15,6 +15,7 @@ import (
 	"github.com/makabas/billing-service/config"
 	"github.com/makabas/billing-service/internal/database"
 	"github.com/makabas/billing-service/internal/handler"
+	"github.com/makabas/billing-service/internal/invoice"
 	"github.com/makabas/billing-service/internal/repository"
 	"github.com/makabas/billing-service/internal/service"
 	sharediscovery "github.com/makabas/shared/pkg/discovery"
@@ -40,19 +41,16 @@ func main() {
 		log.Fatalf("failed to listen on port %s: %v", cfg.ServerPort, err)
 	}
 
-	// Initialize internal REST server for monitoring/diagnostics
+	// Initialize internal REST server for monitoring, analytics, and invoices
+	renderer, err := invoice.NewRenderer()
+	if err != nil {
+		log.Fatalf("failed to initialize invoice renderer: %v", err)
+	}
+	restH := handler.NewRestHandler(svc, renderer)
+
 	e := echo.New()
 	e.Use(middleware.CORS())
-	e.GET("/health", func(c echo.Context) error {
-		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
-	})
-	e.GET("/api/v1/internal/billings", func(c echo.Context) error {
-		billings, err := svc.GetAllBillings()
-		if err != nil {
-			return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		}
-		return c.JSON(http.StatusOK, billings)
-	})
+	restH.RegisterRoutes(e)
 
 	// Register with Consul. Billing exposes gRPC on ServerPort and HTTP health on RestPort,
 	// so the registration is built explicitly rather than reusing the HTTP-oriented helper.
