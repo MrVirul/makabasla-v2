@@ -16,6 +16,7 @@ import (
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/makabas/api-gateway/config"
 	gatehandler "github.com/makabas/api-gateway/internal/handler"
+	gatemw "github.com/makabas/api-gateway/internal/middleware"
 	"github.com/makabas/api-gateway/internal/proxy"
 	"github.com/makabas/shared/pkg/discovery"
 )
@@ -77,6 +78,9 @@ func main() {
 
 	e := echo.New()
 	e.Use(middleware.Recover())
+	e.Use(gatemw.RequestIDMiddleware())
+	e.Use(gatemw.SecurityHeadersMiddleware())
+	e.Use(gatemw.RequestLoggerMiddleware(nil))
 	
 	// Global CORS configuration matches previous Spring Cloud Gateway
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
@@ -94,13 +98,21 @@ func main() {
 
 	// Initialize internal handlers
 	billH := gatehandler.NewBillingHandler("billing-service:8083", "http://billing-service:8089")
+	dashH := gatehandler.NewDashboardHandler(resolver, "http://billing-service:8089", nil)
 
 	// Service Routes mapping the Docker hostnames and proxying requests.
 	// We map the incoming path prefix, remove it, and forward to the root of the targeted service.
 
+	// BFF Aggregated Routes
+	e.GET("/api/dashboard/overview", dashH.GetOverview)
+	e.GET("/api/profile/:id/summary", dashH.GetProfileSummary)
+
 	// Complex/Bridged Routes
-	// NOTE: /internal route must be registered BEFORE the /:vehicleId wildcard to avoid shadowing.
+	// NOTE: Static routes must be registered BEFORE the /:vehicleId wildcard to avoid shadowing.
 	e.GET("/api/billing/internal/billings", billH.GetAllBillings)
+	e.GET("/api/billing/analytics", billH.GetAnalytics)
+	e.GET("/api/billing/letterhead", billH.GetLetterhead)
+	e.GET("/api/billing/:vehicleId/invoice", billH.GetInvoice)
 	e.GET("/api/billing/:vehicleId", billH.GetBilling)
 	e.POST("/api/billing/:vehicleId", billH.StartBilling)
 	e.POST("/api/billing/:vehicleId/expense", billH.AddExpense)

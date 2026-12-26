@@ -62,7 +62,14 @@ type targetKey struct{}
 // registered in Consul, falling back to the resolver's static address when
 // Consul has no healthy instance.
 func Handler(resolver *discovery.Resolver, route Route) echo.HandlerFunc {
+	return HandlerWithTransport(resolver, route, nil)
+}
+
+// HandlerWithTransport behaves like Handler while allowing tests or callers
+// to supply a custom http.RoundTripper.
+func HandlerWithTransport(resolver *discovery.Resolver, route Route, transport http.RoundTripper) echo.HandlerFunc {
 	proxy := &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			target, _ := pr.Out.Context().Value(targetKey{}).(*url.URL)
 			if target != nil {
