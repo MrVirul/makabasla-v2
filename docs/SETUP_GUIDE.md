@@ -128,7 +128,7 @@ Dockerfile locations (quick reference):
 
 ## 1. Running complete stack via Docker Compose
 
-The easiest way to run the entire backend is via Docker Compose. This spins up the PostgreSQL database, Consul server, API Gateway, and all backend microservices.
+The easiest way to run the entire backend is via Docker Compose. This spins up the Consul server, API Gateway, and all backend microservices. Each service connects to its managed Neon PostgreSQL database using the `*_DB_URL` values in `.env`.
 
 ```bash
 docker compose --file compose.yaml up --build -d
@@ -140,7 +140,8 @@ Once running, the following services are available:
 
 - **API Gateway**: `http://localhost:8080`
 - **Consul UI**: `http://localhost:8500`
-- **PostgreSQL**: `localhost:5432`
+
+PostgreSQL is hosted on Neon; its endpoints are configured per service through `IAM_DB_URL`, `BILLING_DB_URL`, `APPOINTMENT_DB_URL`, `TSKMGT_DB_URL`, and `WEBSTORE_DB_URL`.
 
 The microservices will automatically register themselves with Consul. The API Gateway routes incoming requests to the respective upstream service automatically based on path prefixes or configurations.
 
@@ -167,9 +168,11 @@ You can monitor the status of all registered services via the [Consul UI](http:/
 1. **Start infrastructure via Docker**:
 
 ```bash
-# Start Postgres and Consul
-docker compose up -d postgres consul
+# Start Consul
+docker compose up -d consul
 ```
+
+The services connect to Neon PostgreSQL, so no local database container is required.
 
 2. **Run a specific service locally**:
 
@@ -185,41 +188,27 @@ go run cmd/main.go
 
 > **Note:** The Go microservices expect Consul to be available at the host defined via the `CONSUL_HOST` environment variable, and the database at `DB_URL`. If running locally, export `CONSUL_HOST=localhost` and define the relevant `DB_URL`.
 
-## 3. Database Initializer
+## 3. Database Configuration
 
-The `postgres` service is pre-configured to automatically run `scripts/init-databases.sh` on the very first startup to provision the databases:
+PostgreSQL is hosted on Neon. Provision one Neon database per service and set the
+connection strings in `.env`:
 
-- `billingdb`
-- `appointmentdb`
-- `taskdb`
-- `webstoredb`
-- `iamdb`
+- `WEBSTORE_DB_URL`
+- `TSKMGT_DB_URL`
+- `APPOINTMENT_DB_URL`
+- `BILLING_DB_URL`
+- `IAM_DB_URL`
 
-If you need to completely reset the databases, remove the docker volume and restart:
-
-```bash
-docker-compose down -v
-docker-compose up -d postgres
-```
-
-### Database environment variables
-
-Each Go microservice uses the following environment variables:
-
-- `DB_URL`: full Postgres DSN (e.g. `postgres://postgres:postgres@localhost:5432/appointmentdb?sslmode=disable`)
-- `DB_USER`: Postgres username (defaults to `postgres` in `compose.yaml`)
-- `DB_PASSWORD`: Postgres password (defaults to `postgres` in `compose.yaml`)
-
-When running via Docker Compose, you can override per-service DSNs using:
-
-- `BILLING_DB_URL`, `APPOINTMENT_DB_URL`, `TSKMGT_DB_URL`, `WEBSTORE_DB_URL`
+Each Go microservice receives its DSN through the `DB_URL` environment variable, which
+`compose.yaml` populates from the matching `*_DB_URL` value. Services create their own
+tables with GORM `AutoMigrate` on startup.
 
 ## 4. Sample Data
 
 `scripts/seed-data.sh` populates every service database with a small, internally consistent data set: a handful of customers, their vehicles, technicians, staff, invoices with matching expense/advance line items, appointments, tasks, and store products with orders.
 
 ```bash
-# Requires the postgres container to be running
+# Requires the psql client and the *_DB_URL values in .env
 ./scripts/seed-data.sh
 ```
 

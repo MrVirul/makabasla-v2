@@ -1,26 +1,4 @@
 services:
-  # Postgres Database (Local)
-  postgres:
-    image: postgres:16-alpine
-    container_name: makabasla-postgres
-    ports:
-      - "5432:5432"
-    networks:
-      - makabasla-network
-    environment:
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-      - POSTGRES_DB=${POSTGRES_DB:-postgres}
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-      # Creates one database per service on first startup of an empty volume.
-      - ./scripts/init-databases.sh:/docker-entrypoint-initdb.d/00-init-databases.sh:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB:-postgres}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   # Service Discovery
   consul:
     image: hashicorp/consul:1.15
@@ -56,8 +34,6 @@ services:
     depends_on:
       consul:
         condition: service_healthy
-      postgres:
-        condition: service_healthy
 
   # Billing Service (Development)
   billing-service:
@@ -75,14 +51,10 @@ services:
       - makabasla-network
     environment:
       - DB_URL=${BILLING_DB_URL}
-      - DB_USER=${POSTGRES_USER}
-      - DB_PASSWORD=${POSTGRES_PASSWORD}
       - CONSUL_HOST=consul
       - APP_NAME=billing-service
     depends_on:
       consul:
-        condition: service_healthy
-      postgres:
         condition: service_healthy
 
   # Task Management Service (Development)
@@ -100,14 +72,10 @@ services:
       - makabasla-network
     environment:
       - DB_URL=${TSKMGT_DB_URL}
-      - DB_USER=${POSTGRES_USER}
-      - DB_PASSWORD=${POSTGRES_PASSWORD}
       - CONSUL_HOST=consul
       - APP_NAME=task-mgt-service
     depends_on:
       consul:
-        condition: service_healthy
-      postgres:
         condition: service_healthy
 
   # Appointment Service (Development)
@@ -125,14 +93,10 @@ services:
       - makabasla-network
     environment:
       - DB_URL=${APPOINTMENT_DB_URL}
-      - DB_USER=${POSTGRES_USER}
-      - DB_PASSWORD=${POSTGRES_PASSWORD}
       - CONSUL_HOST=consul
       - APP_NAME=appointment-service
     depends_on:
       consul:
-        condition: service_healthy
-      postgres:
         condition: service_healthy
 
   # Webstore Service (Development)
@@ -150,14 +114,10 @@ services:
       - makabasla-network
     environment:
       - DB_URL=${WEBSTORE_DB_URL}
-      - DB_USER=${POSTGRES_USER}
-      - DB_PASSWORD=${POSTGRES_PASSWORD}
       - CONSUL_HOST=consul
       - APP_NAME=webstore-service
     depends_on:
       consul:
-        condition: service_healthy
-      postgres:
         condition: service_healthy
 
   # IAM Service (Development)
@@ -175,21 +135,14 @@ services:
       - makabasla-network
     environment:
       - DB_URL=${IAM_DB_URL}
-      - DB_USER=${POSTGRES_USER}
-      - DB_PASSWORD=${POSTGRES_PASSWORD}
       - CONSUL_HOST=consul
       - APP_NAME=iam-service
     depends_on:
       consul:
-        condition: service_healthy
-      postgres:
         condition: service_healthy
 
 networks:
   makabasla-network:
     driver: bridge
     name: makabasla-network
-
-volumes:
-  postgres-data:
 

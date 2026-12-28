@@ -99,10 +99,9 @@ requests, and each service owns its own PostgreSQL database.
      :8084        :8083        :8086        :8085       :8087        (gRPC)
         │            │           │           │            │
         ▼            ▼           ▼           ▼            ▼
-   ┌─────────┐  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐
-   │Postgres │  │Postgres │ │Postgres │ │Postgres │ │Postgres │
-   └─────────┘  └─────────┘ └─────────┘ └─────────┘ └─────────┘
-                     database per service  :5432
+   ┌─────────────────────────────────────────────────────────────┐
+   │         Managed PostgreSQL (Neon) — database per service    │
+   └─────────────────────────────────────────────────────────────┘
 ```
 
 ## Services & Ports
@@ -115,7 +114,7 @@ requests, and each service owns its own PostgreSQL database.
 | `appointment-service` | 8085 | Booking and scheduling |
 | `task-mgt-service` | 8086 | Work task tracking |
 | `webstore-service` | 8087 | Parts and inventory |
-| `postgres` | 5432 | Relational datastore |
+| Neon PostgreSQL | 5432 | Managed relational datastore |
 | `consul` | 8500 | Service registry and UI |
 | `frontend` | 3000 | Next.js dev server |
 
@@ -173,8 +172,9 @@ service read from this single file.
 docker compose up --build -d
 ```
 
-This starts PostgreSQL, Consul, the API gateway, and all five microservices. Follow the
-logs to confirm each service registers with Consul:
+This starts Consul, the API gateway, and all five microservices. Each service connects to
+its Neon PostgreSQL database using the DSNs from `.env`. Follow the logs to confirm each
+service registers with Consul:
 
 ```bash
 docker compose logs -f
@@ -189,7 +189,8 @@ Consul UI at http://localhost:8500 should list every healthy service.
 ```
 
 This fills every service database with a small, consistent data set and creates the
-sample users. Credentials are listed in the
+sample users. It connects directly using the `*_DB_URL` values in `.env`, so the `psql`
+client must be installed locally. Credentials are listed in the
 [Setup Guide](docs/SETUP_GUIDE.md#5-sample-user-credentials).
 
 > [!WARNING]
@@ -222,8 +223,6 @@ All services read from environment variables defined in a root `.env` file.
 
 | Variable | Purpose |
 | --- | --- |
-| `POSTGRES_USER` | Postgres superuser used by every service |
-| `POSTGRES_PASSWORD` | Postgres password |
 | `CONSUL_HOST` | Consul address used for service discovery |
 
 ### Databases

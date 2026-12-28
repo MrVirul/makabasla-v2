@@ -124,13 +124,9 @@ Comprehensive documentation is in the [`docs/`](../docs/) directory:
 
 ### Database Credentials
 
-When using `compose.yaml`, PostgreSQL defaults to:
-
-- `POSTGRES_USER=postgres`
-- `POSTGRES_PASSWORD=postgres`
-- Port `5432`
-
-Databases are initialized from `scripts/init-databases.sh`.
+PostgreSQL is hosted on Neon. Each service receives a full DSN through `DB_URL`,
+populated by `compose.yaml` from the matching `*_DB_URL` value in the root `.env`.
+Services create their own tables with GORM `AutoMigrate` on startup.
 
 ### Common Environment Variables
 
@@ -143,15 +139,13 @@ Most services accept (via env vars):
 
 Services with PostgreSQL also accept:
 
-- `DB_URL` (e.g. `postgres://postgres:postgres@postgres:5432/appointmentdb?sslmode=disable`)
-- `DB_USER`
-- `DB_PASSWORD`
+- `DB_URL` (e.g. `postgresql://user:password@host/appointmentdb?sslmode=require`)
 
 ## 🐛 Troubleshooting
 
 ### Services Won't Start
 
-- Check ports: `lsof -i :5432,8180,8500,8080,8083,8084,8085,8086,8087`
+- Check ports: `lsof -i :8180,8500,8080,8083,8084,8085,8086,8087`
 - Rebuild cleanly: `docker compose -f compose.yaml up --build`
 
 ### Service Not Registering
@@ -162,9 +156,9 @@ Services with PostgreSQL also accept:
 
 ### Database Connection Failed
 
-- Check PostgreSQL is running: `docker ps` (or `pg_isready` if running locally)
-- Verify databases exist: `psql -U postgres -l` (or connect to the container)
-- Verify each service’s `DB_URL` matches the intended DB
+- Verify the Neon project is reachable and not suspended
+- Confirm each `*_DB_URL` in `.env` is a valid `postgresql://` DSN with `sslmode=require`
+- Verify each service’s `DB_URL` matches the intended database
 
 ### Gateway Returns 503
 

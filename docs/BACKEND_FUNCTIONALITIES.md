@@ -44,7 +44,7 @@ The backend utilizes a **Database-Per-Service** pattern, with service discovery 
                     └───────┬───────┘   └───────┬───────┘   └───────┬───────┘
                             ▼                   ▼                   ▼
                 ┌───────────────────────────────────────────────────────────┐
-                │          Shared Cloud/Local PostgreSQL (Port 5432)        │
+                │      Neon Managed PostgreSQL (one DB per service)         │
                 └───────────────────────────────────────────────────────────┘
 ```
 
@@ -248,7 +248,7 @@ type AppError struct {
 To spin up and work on this backend, utilize the following steps.
 
 ### A. Run Local Core Infrastructure
-To boot up local PostgreSQL and HashiCorp Consul UI:
+To boot up the Consul UI, API gateway, and services (PostgreSQL is hosted on Neon):
 ```bash
 docker compose --file compose.yaml up -d
 ```

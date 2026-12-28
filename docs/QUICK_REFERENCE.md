@@ -4,7 +4,7 @@
 
 ### Start entire stack
 ```bash
-# Starts Postgres, Consul, API Gateway, and all connected services
+# Starts Consul, API Gateway, and all connected services
 docker compose --file compose.yaml up --build -d
 ```
 
@@ -13,10 +13,12 @@ docker compose --file compose.yaml up --build -d
 docker compose --file compose.yaml down
 ```
 
-### Stop entire stack AND wipe Database State
+### Stop entire stack and remove compose volumes
 ```bash
 docker compose --file compose.yaml down -v
 ```
+
+Database state lives in Neon and is not affected by `down -v`.
 
 ### Watch logs for all services
 ```bash
@@ -48,7 +50,7 @@ go mod tidy
 
 ### Run specific service locally
 ```bash
-# Make sure Consul/Postgres are available on localhost
+# Make sure Consul is available and DB_URL points at your Neon database
 # Run from the service directory
 go run cmd/main.go
 ```
@@ -61,18 +63,17 @@ go run cmd/main.go
 ### API Gateway Port Mapping
 Requests flow through `http://localhost:8080`
 
-### PostgreSQL Port Configuration
-Connected via TCP string on standard `5432` mappings or locally managed `DB_URL` configurations.
-`DB_URL=postgres://postgres:postgres@localhost:5432/<db_name>?sslmode=disable`
+### PostgreSQL Configuration
+Each service connects to its own Neon database through a full DSN:
+`DB_URL=postgresql://user:password@host/<db_name>?sslmode=require`
 
 ### Compose DB override examples
 ```bash
-# Override default postgres credentials for the whole stack
-export POSTGRES_USER=myuser
-export POSTGRES_PASSWORD=mypassword
-
 # Override a single service DB DSN (example: billing-service)
-export BILLING_DB_URL="postgres://myuser:mypassword@localhost:5432/billingdb?sslmode=disable"
+export BILLING_DB_URL="postgresql://user:password@host/billingdb?sslmode=require"
 
 docker compose --file compose.yaml up -d --build
 ```
+
+The other services use `WEBSTORE_DB_URL`, `TSKMGT_DB_URL`, `APPOINTMENT_DB_URL`, and
+`IAM_DB_URL`.

@@ -16,20 +16,19 @@ Always review this checklist before deploying updates to the Makabasla Go Micros
 - [ ] Service-to-service communication paths succeed
 
 ### 3. Database Readiness
-- [ ] `scripts/init-databases.sh` effectively runs when PostgreSQL volume is wiped
-- [ ] The `billingdb`, `appointmentdb`, `taskdb`, and `webstoredb` instances initialize properly
+- [ ] Each `*_DB_URL` in `.env` points at a reachable Neon database
+- [ ] The `billingdb`, `appointmentdb`, `taskdb`, and `webstoredb` databases initialize properly
 - [ ] Go struct schemas mapped to logical PostgreSQL domains migrate/sync properly
 
 ## 🌐 Docker & Compose
 
 ### 4. Build Pipelines
 - [ ] Using exact build arguments for `golang:1.26-alpine` inside Multi-Stage Dockerfiles
-- [ ] Compose networking properly bridges the `postgres`, `consul`, and microservice containers using the `makabasla-network`
+- [ ] Compose networking properly bridges the `consul` and microservice containers using the `makabasla-network`
 
 ### 5. Environment Variables
 - Ensure runtime environments defined in `compose.yaml` explicitly outline:
-  - `DB_URL` (using valid `postgres://` formats with proper hosts)
-  - `DB_USER` and `DB_PASSWORD` (used by Go services for connection/auth)
+  - `DB_URL` (using a valid `postgresql://` Neon DSN with TLS enabled)
   - `CONSUL_HOST` (set to `consul` for DNS resolution inside Compose)
 
 ## 🩺 Production Diagnostics

@@ -39,7 +39,7 @@ The Makabasla v2 architecture has been modernized from Java to Go to minimize me
                      │             │             │
                      ▼             ▼             ▼
                 ┌────────────────────────────────────┐
-                │    PostgreSQL Server (Port 5432)   │
+                │    Neon PostgreSQL (managed)       │
                 └────────────────────────────────────┘
 ```
 
@@ -52,7 +52,7 @@ Acts as the entry point for all client requests. It resolves internal IP address
 Provides distributed service discovery and health-checking. All downstream Go services register themselves on port startup.
 
 ### Downstream Services
-All services utilize Go 1.26 and connect directly to their localized logical databases within the shared PostgreSQL server container to enforce the Database-Per-Service pattern constraints. Certain services expose gRPC endpoints for high-performance internal communication.
+All services utilize Go 1.26 and connect directly to their own managed Neon PostgreSQL databases to enforce the Database-Per-Service pattern constraints. Certain services expose gRPC endpoints for high-performance internal communication.
 
 * `iam-service`: Handles Identity, Profile Sync, and Authorization. (Port 8084)
 * `google-oauth`: Managed identity provider integrated via NextAuth.js on the frontend.

@@ -1,32 +1,47 @@
 #!/bin/bash
 # ---------------------------------------------------------------------------
-# Seeds sample data into every local service database.
+# Seeds sample data into every service database using its configured DB_URL.
 #
 # Idempotent: each statement is guarded, so re-running does not duplicate rows
-# or violate unique constraints. Safe to run against a fresh volume.
+# or violate unique constraints.
 #
 #   ./scripts/seed-data.sh
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
-CONTAINER="${POSTGRES_CONTAINER:-makabasla-postgres}"
-
 # Fall back to the values in .env when they are not exported in the environment.
-if [ -z "${POSTGRES_USER:-}" ] && [ -f .env ]; then
-  POSTGRES_USER="$(sed -n 's/^POSTGRES_USER=//p' .env | head -1)"
-fi
-PGUSER="${POSTGRES_USER:-postgres}"
+env_value() {
+  local name="$1" value="${!1:-}"
+  if [ -z "$value" ] && [ -f .env ]; then
+    value="$(sed -n "s/^${name}=//p" .env | head -1)"
+  fi
+  printf '%s' "$value"
+}
 
-if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
-  echo "Postgres container '$CONTAINER' is not running." >&2
-  echo "Start it with: docker compose up -d postgres" >&2
-  exit 1
-fi
+db_url() {
+  local var
+  case "$1" in
+    iamdb) var=IAM_DB_URL ;;
+    billingdb) var=BILLING_DB_URL ;;
+    appointmentdb) var=APPOINTMENT_DB_URL ;;
+    taskdb) var=TSKMGT_DB_URL ;;
+    webstoredb) var=WEBSTORE_DB_URL ;;
+    *) echo "Unknown database: $1" >&2; exit 1 ;;
+  esac
+
+  local url
+  url="$(env_value "$var")"
+  if [ -z "$url" ]; then
+    echo "Missing $var. Set it in the environment or in .env." >&2
+    exit 1
+  fi
+  printf '%s' "$url"
+}
 
 psql_db() {
   local db="$1"
   shift
-  docker exec -i "$CONTAINER" psql -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$db" "$@"
+  psql "$(db_url "$db")" -v ON_ERROR_STOP=1 "$@"
 }
 
 echo "Seeding iamdb..."
