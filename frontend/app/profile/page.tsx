@@ -1,988 +1,458 @@
 "use client";
 
-import { useSession } from "next-auth/react";
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { useSession } from "next-auth/react";
+import { PencilIcon, PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
 import NavBar from "@/components/NavBar";
+import { Modal } from "@/components/ui/Modal";
 import {
-  CheckBadgeIcon,
-  XMarkIcon,
-  PencilIcon,
-  CheckIcon,
-  ArrowPathIcon,
-  PlusIcon,
-} from "@heroicons/react/24/outline";
+  apiFetch,
+  formatLKR,
+  GATEWAY_URL,
+  IAM_API,
+  type BillingData,
+  type Customer,
+  type ProfileSummary,
+  type Vehicle,
+} from "@/lib/api";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/profile/dialog";
-
-interface Vehicle {
-  id: number;
-  make: string;
-  model: string;
-  year: number;
-  color: string;
-  plate_number: string;
-  image_url: string;
-}
-
-interface Expense {
-  id: string;
-  date: string;
-  description: string;
-  amount: number;
-}
-
-interface Advance {
-  id: string;
-  date: string;
-  description: string;
-  amount: number;
-}
-
-interface BillingData {
-  id: string;
-  vehicle_id: number;
-  expenses: Expense[];
-  advances: Advance[];
-  total_expenses: number;
-  total_advances: number;
-  balance_due: number;
-}
-
-interface CustomerProfile {
-  id: string;
-  email: string;
-  name: string;
-  phone: string;
-  image_url: string;
-  vehicles: Vehicle[];
-}
+const EMPTY_VEHICLE = {
+  make: "",
+  model: "",
+  year: new Date().getFullYear(),
+  color: "",
+  plate_number: "",
+  image_url: "",
+};
 
 export default function ProfilePage() {
   const { data: session, status } = useSession();
-  const [profile, setProfile] = useState<CustomerProfile | null>(null);
+  const [profile, setProfile] = useState<(Customer & { vehicles: Vehicle[] }) | null>(null);
+  const [billings, setBillings] = useState<Record<number, BillingData>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [editedPhone, setEditedPhone] = useState("");
+  const [editingPhone, setEditingPhone] = useState(false);
+  const [phoneInput, setPhoneInput] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const [billings, setBillings] = useState<Record<number, BillingData>>({});
+  const [vehicleModal, setVehicleModal] = useState<"add" | "edit" | null>(null);
+  const [editingVehicleId, setEditingVehicleId] = useState<number | null>(null);
+  const [vehicleForm, setVehicleForm] = useState(EMPTY_VEHICLE);
+  const [deleteTarget, setDeleteTarget] = useState<Vehicle | null>(null);
   const [billingVehicleId, setBillingVehicleId] = useState<number | null>(null);
-  const [isBillingOpen, setIsBillingOpen] = useState(false);
 
-  const [mounted, setMounted] = useState(false);
-  
-  const [isAddVehicleOpen, setIsAddVehicleOpen] = useState(false);
-  const [newVehicle, setNewVehicle] = useState({
-    make: "",
-    model: "",
-    year: new Date().getFullYear(),
-    color: "",
-    plate_number: "",
-    image_url: ""
-  });
-  const [adding, setAdding] = useState(false);
-  
-  const [isEditVehicleOpen, setIsEditVehicleOpen] = useState(false);
-  const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
-  
-  const [isDeleteVehicleOpen, setIsDeleteVehicleOpen] = useState(false);
-  const [vehicleToDelete, setVehicleToDelete] = useState<Vehicle | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const syncedRef = useRef(false);
+  const userId = session?.user?.id || (session?.user as { sub?: string } | undefined)?.sub;
+  const token = (session as { accessToken?: string } | null)?.accessToken;
+
+  const loadSummary = useCallback(async () => {
+    if (!userId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const summary = await apiFetch<ProfileSummary>(
+        `${GATEWAY_URL}/api/profile/${encodeURIComponent(userId)}/summary`,
+        { token },
+      );
+      setProfile({ ...summary.profile, vehicles: summary.profile.vehicles || [] });
+      setPhoneInput(summary.profile.phone || "");
+      setBillings(summary.billings || {});
+    } catch {
+      if (!syncedRef.current && session?.user) {
+        syncedRef.current = true;
+        try {
+          await apiFetch(`${IAM_API}/profile`, {
+            method: "POST",
+            token,
+            body: JSON.stringify({
+              id: userId,
+              email: session.user.email || "",
+              name: session.user.name || "",
+              phone: "",
+              role: "CUSTOMER",
+              image: session.user.image || "",
+            }),
+          });
+          const retry = await apiFetch<ProfileSummary>(
+            `${GATEWAY_URL}/api/profile/${encodeURIComponent(userId)}/summary`,
+            { token },
+          );
+          setProfile({ ...retry.profile, vehicles: retry.profile.vehicles || [] });
+          setPhoneInput(retry.profile.phone || "");
+          setBillings(retry.billings || {});
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Failed to load profile");
+        }
+      } else {
+        setError("Failed to load profile summary.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [userId, token, session]);
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
+    if (status === "authenticated" && userId) loadSummary();
+    else if (status === "unauthenticated") setLoading(false);
+  }, [status, userId, loadSummary]);
 
-  const API_BASE = "http://127.0.0.1:8080/api/auth/api/v1";
-  const userId = session?.user?.id || (session?.user as any)?.sub;
-  const accessToken = (session as any)?.accessToken;
-  const hasSyncedRef = useRef(false);
-
-  const fetchVehicleBilling = useCallback(async (vehicleId: number) => {
+  const savePhone = async () => {
+    if (!profile) return;
+    setSaving(true);
     try {
-      const res = await fetch(`http://127.0.0.1:8080/api/billing/${vehicleId}`);
-      if (res.ok) {
-        const data = await res.json();
-        setBillings((prev) => ({ ...prev, [vehicleId]: data }));
-      }
+      await apiFetch(`${IAM_API}/profile`, {
+        method: "POST",
+        token,
+        body: JSON.stringify({
+          id: profile.id,
+          email: profile.email,
+          name: profile.name,
+          phone: phoneInput,
+          role: "CUSTOMER",
+          image: profile.image_url || "",
+        }),
+      });
+      setProfile({ ...profile, phone: phoneInput });
+      setEditingPhone(false);
+      setNotice("Phone number updated.");
     } catch (err) {
-      console.error(`failed to fetch billing for vehicle ${vehicleId}`, err);
-    }
-  }, []);
-
-  const fetchProfile = useCallback(
-    async (forced: boolean = false) => {
-      if (!userId) return;
-      if (hasSyncedRef.current && !forced) return;
-
-      try {
-        setLoading(true);
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-        };
-        if (accessToken) {
-          headers["Authorization"] = `Bearer ${accessToken}`;
-        }
-
-        const roles = (session as any)?.roles || [];
-        let userRole = "CUSTOMER";
-        if (roles.includes("super_admin") || roles.includes("admin")) {
-          userRole = "ADMIN";
-        } else if (roles.includes("staff")) {
-          userRole = "STAFF";
-        }
-
-        const syncRes = await fetch(`${API_BASE}/profile`, {
-          method: "POST",
-          headers: headers,
-          body: JSON.stringify({
-            id: userId,
-            email: session?.user?.email,
-            name: session?.user?.name,
-            phone: "", 
-            role: userRole,
-            image: session?.user?.image,
-          }),
-        });
-
-        if (!syncRes.ok) throw new Error("failed to sync profile");
-        const data = await syncRes.json();
-        setProfile(data);
-        setEditedPhone(data.phone || "");
-
-        if (data.vehicles && Array.isArray(data.vehicles)) {
-          data.vehicles.forEach((v: Vehicle) => fetchVehicleBilling(v.id));
-        }
-
-        hasSyncedRef.current = true;
-      } catch (err: any) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [session?.user?.email, session?.user?.name, session?.user?.image, session as any, userId, accessToken],
-  );
-
-  const handleEditVehicle = async () => {
-    if (!editingVehicle) return;
-    setAdding(true);
-    try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
-
-      const res = await fetch(`http://127.0.0.1:8080/api/auth/api/v1/vehicle`, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify(editingVehicle),
-      });
-
-      if (res.ok) {
-        setIsEditVehicleOpen(false);
-        setEditingVehicle(null);
-        fetchProfile(true);
-        setSuccess("Vehicle details updated successfully");
-        setTimeout(() => setSuccess(null), 5000);
-      } else {
-        const data = await res.json();
-        setError("failed to update vehicle: " + (data.message || res.statusText));
-      }
-    } catch (err: any) {
-      setError("system error: " + err.message);
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  const handleDeleteVehicle = async () => {
-    if (!vehicleToDelete) return;
-    setDeleting(true);
-    try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
-
-      const res = await fetch(`http://127.0.0.1:8080/api/auth/api/v1/vehicle/${vehicleToDelete.id}`, {
-        method: "DELETE",
-        headers,
-      });
-
-      if (res.ok) {
-        setIsDeleteVehicleOpen(false);
-        setVehicleToDelete(null);
-        fetchProfile(true);
-        setSuccess("Vehicle removed from your account");
-        setTimeout(() => setSuccess(null), 5000);
-      } else {
-        setError("failed to delete vehicle");
-      }
-    } catch (err: any) {
-      setError("system error: " + err.message);
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const handleImageUpload = async (file: File, type: "profile" | "vehicle", vehicleId?: number) => {
-    if (!userId) return;
-    
-    const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
-    const uploadPreset = process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
-
-    if (!cloudName || !uploadPreset) {
-      setError("Cloudinary configuration missing in .env.local");
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("upload_preset", uploadPreset);
-
-      const cloudRes = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!cloudRes.ok) throw new Error("Cloudinary upload failed");
-      const cloudData = await cloudRes.json();
-      const imageUrl = cloudData.secure_url;
-
-      // Update backend
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (accessToken) {
-        headers["Authorization"] = `Bearer ${accessToken}`;
-      }
-
-      if (type === "profile") {
-        const res = await fetch(`${API_BASE}/profile`, {
-          method: "POST",
-          headers: headers,
-          body: JSON.stringify({
-            id: userId,
-            email: session?.user?.email,
-            name: session?.user?.name,
-            phone: profile?.phone || "",
-            image: imageUrl,
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          setProfile(data);
-        }
-      } else if (type === "vehicle" && vehicleId) {
-        // Vehicle image update logic - usually we'd have a specific vehicle update endpoint
-        // For now, I'll update the profile which should sync vehicles if the backend supports it
-        // Or if there's a specific vehicle endpoint, use that. 
-        // Let's assume there's a POST /vehicle update or we just re-fetch profile.
-        const res = await fetch(`${API_BASE}/vehicle`, {
-          method: "POST",
-          headers: headers,
-          body: JSON.stringify({
-            id: vehicleId,
-            image_url: imageUrl,
-            customer_id: userId
-          }),
-        });
-        if (res.ok) {
-          fetchProfile(true);
-        }
-      }
-    } catch (err: any) {
-      setError("upload error: " + err.message);
+      setError(err instanceof Error ? err.message : "Failed to update phone");
     } finally {
       setSaving(false);
     }
   };
 
-  const formatPhoneNumber = (phone: string | null | undefined) => {
-    if (!phone) return "unassigned";
-    const cleaned = phone.replace(/\D/g, "");
-    const match = cleaned.match(/^(\d{3})(\d{3})(\d{4})$/);
-    if (match) {
-      return `${match[1]} ${match[2]} ${match[3]}`;
-    }
-    return phone;
+  const openAddVehicle = () => {
+    setEditingVehicleId(null);
+    setVehicleForm(EMPTY_VEHICLE);
+    setVehicleModal("add");
   };
 
-  const handleAddVehicle = async () => {
-    if (!userId) return;
-    setAdding(true);
-    try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
-
-      const res = await fetch(`http://127.0.0.1:8080/api/auth/api/v1/vehicle`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          ...newVehicle,
-          customer_id: userId
-        }),
-      });
-
-      if (res.ok) {
-        setIsAddVehicleOpen(false);
-        setNewVehicle({
-          make: "",
-          model: "",
-          year: new Date().getFullYear(),
-          color: "",
-          plate_number: "",
-          image_url: ""
-        });
-        fetchProfile(true);
-        setSuccess("New vehicle registered successfully");
-        setTimeout(() => setSuccess(null), 5000);
-      } else {
-        const data = await res.json();
-        setError("failed to add vehicle: " + (data.message || res.statusText));
-      }
-    } catch (err: any) {
-      setError("system error: " + err.message);
-    } finally {
-      setAdding(false);
-    }
+  const openEditVehicle = (v: Vehicle) => {
+    setEditingVehicleId(v.id);
+    setVehicleForm({
+      make: v.make,
+      model: v.model,
+      year: v.year,
+      color: v.color,
+      plate_number: v.plate_number,
+      image_url: v.image_url || "",
+    });
+    setVehicleModal("edit");
   };
 
-  useEffect(() => {
-    if (status === "authenticated") {
-      fetchProfile();
-    }
-  }, [status, fetchProfile]);
-
-  const handleUpdateProfile = async () => {
-    if (!accessToken || !userId) return;
+  const submitVehicle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
     setSaving(true);
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
+      const payload = {
+        ...(editingVehicleId ? { id: editingVehicleId } : {}),
+        customer_id: profile.id,
+        ...vehicleForm,
+        year: Number(vehicleForm.year),
       };
-      if (accessToken) {
-        headers["Authorization"] = `Bearer ${accessToken}`;
-      }
-
-      const res = await fetch(`${API_BASE}/profile`, {
-        method: "POST",
-        headers: headers,
-        body: JSON.stringify({
-          id: userId,
-          email: session?.user?.email,
-          name: session?.user?.name,
-          phone: editedPhone,
-          image: session?.user?.image,
-        }),
+      await apiFetch(`${IAM_API}/vehicle`, {
+        method: vehicleModal === "edit" ? "PUT" : "POST",
+        token,
+        body: JSON.stringify(payload),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setProfile(data);
-        setIsEditing(false);
-      } else {
-        setError("update rejected. " + res.statusText);
-      }
-    } catch (err: any) {
-      setError("system error: " + err.message);
+      setVehicleModal(null);
+      setNotice(vehicleModal === "edit" ? "Vehicle updated." : "Vehicle added.");
+      await loadSummary();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save vehicle");
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading && !profile) {
-    return (
-      <div className="min-h-screen bg-[#0B0B0B] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-6">
-          <div className="w-8 h-8 border-2 border-[#1A1A1A] border-t-[#F5A623] rounded-full animate-spin" />
-          <p className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Loading...</p>
-        </div>
-      </div>
-    );
-  }
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    try {
+      await apiFetch(`${IAM_API}/vehicle/${deleteTarget.id}`, { method: "DELETE", token });
+      setDeleteTarget(null);
+      setNotice("Vehicle removed.");
+      await loadSummary();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete vehicle");
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  const sImage = session?.user?.image;
-  const pImage = profile?.image_url;
-  
-  let userImage: string | null = null;
-  if (sImage && sImage !== "null" && sImage !== "") {
-    userImage = sImage;
-  } else if (pImage && pImage !== "null" && pImage !== "") {
-    userImage = pImage;
-  }
+  const activeBilling = billingVehicleId ? billings[billingVehicleId] : null;
 
   return (
-    <div className="min-h-screen bg-[#0B0B0B] text-[#D1D0C5] font-sans selection:bg-[#F5A623]/20 selection:text-white">
+    <div className="min-h-screen bg-[#0B0B0B] text-[#D1D0C5]">
       <NavBar />
-
-      <main className="pt-32 px-12 max-w-[1240px] mx-auto pb-32">
-        {error && (
-          <div className="font-mono text-xs text-[#ca4754] bg-[#ca4754]/10 border border-[#ca4754]/20 p-4 rounded-sm mb-12 flex justify-between items-center">
-            <span>Error: {error}</span>
-            <button onClick={() => setError(null)} className="text-[#ca4754]/60 hover:text-[#ca4754]">
-              <XMarkIcon className="w-4 h-4 stroke-[1.5]" />
-            </button>
+      <main className="mx-auto max-w-5xl px-6 pb-16 pt-28">
+        {loading ? (
+          <div className="flex h-64 items-center justify-center">
+            <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/10 border-t-[#F5A623]" />
           </div>
-        )}
-
-        {success && (
-          <div className="font-mono text-xs text-emerald-400 bg-emerald-400/5 border border-emerald-400/10 p-4 rounded-sm mb-12 flex justify-between items-center animate-in fade-in slide-in-from-top-4 duration-500">
-            <div className="flex items-center gap-3">
-              <CheckBadgeIcon className="w-4 h-4" />
-              <span>{success}</span>
-            </div>
-            <button onClick={() => setSuccess(null)} className="text-emerald-400/40 hover:text-emerald-400">
-              <XMarkIcon className="w-4 h-4 stroke-[1.5]" />
-            </button>
+        ) : !profile ? (
+          <div className="rounded-sm border border-white/10 bg-[#111111] p-8 text-center font-mono text-xs text-[#A1A1A1]">
+            {error || "Please sign in to view your customer profile."}
           </div>
-        )}
-
-        {/* Identity Section */}
-        <section className="mb-24">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-12 gap-8 border-b border-[#1A1A1A] pb-8">
-            <div>
-              <h1 className="text-3xl font-medium tracking-tight mb-2">
-                User Profile
-              </h1>
-              <p className="font-mono text-xs text-[#A1A1A1] uppercase tracking-widest">
-                Your account information
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
-            <div className="flex flex-col gap-6">
-              <div className="flex items-center gap-6">
-                  <div className="w-20 h-20 bg-[#1A1A1A] rounded-sm flex items-center justify-center text-[#F5A623] text-2xl font-mono font-medium uppercase border-b-2 border-transparent overflow-hidden relative group cursor-pointer">
-                    {mounted && userImage ? (
-                      <Image
-                        src={userImage}
-                        alt={profile?.name || session?.user?.name || "User profile image"}
-                        fill
-                        className="object-cover group-hover:opacity-50 transition-opacity"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      (profile?.name || session?.user?.name || "U").charAt(0)
-                    )}
-                    <input 
-                      type="file" 
-                      className="absolute inset-0 opacity-0 cursor-pointer" 
-                      accept="image/*"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleImageUpload(file, "profile");
-                      }}
-                    />
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
-                      <PencilIcon className="w-5 h-5 text-white stroke-[2]" />
-                    </div>
-                  </div>
-                 <div className="flex flex-col">
-                   <h2 className="text-xl font-medium">{profile?.name || session?.user?.name}</h2>
-                   <span className="flex items-center gap-2 mt-2 text-[#F5A623] font-mono text-xs uppercase tracking-widest">
-                     <CheckBadgeIcon className="w-4 h-4 stroke-[1.5] text-[#F5A623]" /> active user
-                   </span>
-                 </div>
+        ) : (
+          <div className="space-y-8">
+            {error && (
+              <div className="rounded-sm border border-red-500/40 bg-red-500/10 px-4 py-3 font-mono text-xs text-red-400">
+                {error}
               </div>
-            </div>
-
-            <div className="flex flex-col gap-8 flex-1 justify-center">
-              <div className="flex flex-col gap-2">
-                <span className="font-mono text-[10px] text-[#D1D0C5] tracking-widest flex items-center gap-2">
-                  E-mail
-                </span>
-                <p className="font-mono text-sm tracking-tight text-[#F5A623]">
-                  {profile?.email || session?.user?.email}
-                </p>
+            )}
+            {notice && (
+              <div className="rounded-sm border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 font-mono text-xs text-emerald-400">
+                {notice}
               </div>
+            )}
 
-              <div className="flex flex-col gap-2">
-                <span className="font-mono text-[10px] text-[#A1A1A1] tracking-widest flex items-center gap-2">
-                  Phone Number
-                </span>
-                {isEditing ? (
-                  <div className="flex items-center gap-2 max-w-[240px]">
-                    <input
-                      autoFocus
-                      value={editedPhone}
-                      onChange={(e) => {
-                        const val = e.target.value.replaceAll(/\D/g, "");
-                        if (val.length <= 10) setEditedPhone(val);
-                      }}
-                      maxLength={10}
-                      className="bg-[#1A1A1A] w-full font-mono text-sm px-3 py-2 rounded-sm text-[#F5A623] focus:outline-none focus:ring-1 focus:ring-[#D1D0C5] transition-all"
-                      placeholder="number..."
-                    />
-                    <button
-                      onClick={handleUpdateProfile}
-                      disabled={saving}
-                      className="p-2 text-[#F5A623] hover:text-[#D1D0C5] transition-colors"
-                    >
-                      {saving ? (
-                        <ArrowPathIcon className="w-5 h-5 animate-spin stroke-[1.5]" />
-                      ) : (
-                        <CheckIcon className="w-5 h-5 stroke-[1.5]" />
-                      )}
-                    </button>
-                    <button
-                      onClick={() => setIsEditing(false)}
-                      className="p-2 text-[#A1A1A1] hover:text-[#ca4754] transition-colors"
-                    >
-                      <XMarkIcon className="w-5 h-5 stroke-[1.5]" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-4 group">
-                    <p className="font-mono text-sm text-[#F5A623]">
-                      {formatPhoneNumber(profile?.phone)}
-                    </p>
-                    <button
-                      onClick={() => setIsEditing(true)}
-                      className="text-white hover:text-[#F5A623] transition-colors"
-                    >
-                      <PencilIcon className="w-4 h-4 stroke-[1.5]" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section>
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-12 gap-8 border-b border-[#1A1A1A] pb-8">
-            <div>
-              <h1 className="text-3xl font-medium tracking-tight mb-2">
-                Your Vehicles
-              </h1>
-              <p className="font-mono text-xs text-[#D1D0C5] tracking-widest">
-                Track your vehicle repairs and expenses
-              </p>
-            </div>
-            <button
-              onClick={() => setIsAddVehicleOpen(true)}
-              className="flex items-center gap-3 px-6 py-3 bg-white/5 border border-white/10 rounded-sm hover:bg-white/10 hover:border-[#F5A623]/30 transition-all font-mono text-[10px] uppercase tracking-widest text-[#D1D0C5] group"
-            >
-              <PlusIcon className="w-4 h-4 group-hover:text-[#F5A623] transition-colors" />
-              Add a New Vehicle
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-6">
-            {profile?.vehicles?.length === 0 ? (
-              <div className="bg-[#1A1A1A]/30 border border-dashed border-[#1A1A1A] rounded-sm p-16 flex flex-col items-center justify-center text-center">
-                <p className="font-mono text-[10px] text-[#A1A1A1] uppercase tracking-widest">
-                  No vehicles registered to your account
-                </p>
-              </div>
-            ) : (
-              profile?.vehicles?.map((vehicle) => {
-                const billing = billings[vehicle.id];
-
-                return (
-                  <div
-                    key={vehicle.id}
-                    className="bg-[#141414] border-l-2 border-transparent hover:border-[#F5A623]/40 transition-all rounded-sm overflow-hidden"
-                  >
-                    <div className="p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-12">
-                      <div className="flex items-center gap-6 min-w-[300px]">
-                        <div className="w-16 h-16 bg-[#0B0B0B] rounded-sm border border-[#1A1A1A] overflow-hidden relative group cursor-pointer">
-                          {vehicle.image_url ? (
-                            <Image
-                              src={vehicle.image_url}
-                              alt={vehicle.make}
-                              fill
-                              className="object-cover group-hover:opacity-40 transition-opacity"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-[#A1A1A1]">
-                              <ArrowPathIcon className="w-5 h-5 stroke-[1.5]" />
-                            </div>
-                          )}
-                          <input 
-                            type="file" 
-                            className="absolute inset-0 opacity-0 cursor-pointer" 
-                            accept="image/*"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) handleImageUpload(file, "vehicle", vehicle.id);
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <h3 className="text-lg font-medium text-[#D1D0C5]">
-                            {vehicle.make} {vehicle.model}
-                          </h3>
-                          <p className="font-mono text-[10px] text-[#A1A1A1] uppercase tracking-widest mt-1">
-                            {vehicle.plate_number} {"//"} {vehicle.year}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-x-16 gap-y-8 flex-1 max-w-2xl px-4">
-                        <div className="flex flex-col gap-2">
-                          <span className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest flex items-center gap-2">
-                            total payments
-                          </span>
-                          <p className="font-mono text-sm text-[#D1D0C5] tracking-tight">
-                            Rs.{" "}
-                            {(billing?.total_advances ?? 0).toLocaleString()}
-                          </p>
-                        </div>
-                        <div className="flex flex-col gap-2">
-                          <span className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest flex items-center gap-2">
-                            outstanding balance
-                          </span>
-                          <p
-                            className={`font-mono text-sm tracking-tight ${
-                              (billing?.balance_due ?? 0) > 0
-                                ? "text-[#F5A623]"
-                                : "text-emerald-400"
-                            }`}
-                          >
-                            Rs.{" "}
-                            {(billing?.balance_due ?? 0).toLocaleString()}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-6 lg:border-l lg:border-[#1A1A1A] lg:pl-12">
+            <section className="flex flex-col items-start justify-between gap-6 rounded-sm border border-white/10 bg-[#111111] p-6 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-5">
+                <div className="relative flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-[#F5A623]/40 bg-[#1A1A1A] font-mono text-xl text-[#F5A623]">
+                  {profile.image_url ? (
+                    <Image src={profile.image_url} alt={profile.name} fill className="object-cover" />
+                  ) : (
+                    profile.name?.charAt(0) || "U"
+                  )}
+                </div>
+                <div>
+                  <h1 className="text-2xl font-medium text-white">{profile.name}</h1>
+                  <p className="font-mono text-xs text-[#A1A1A1]">{profile.email}</p>
+                  <div className="mt-2 flex items-center gap-2 font-mono text-xs">
+                    {editingPhone ? (
+                      <>
+                        <input
+                          value={phoneInput}
+                          onChange={(e) => setPhoneInput(e.target.value)}
+                          placeholder="0771234567"
+                          className="rounded-sm border border-white/20 bg-black px-2 py-1 text-white focus:border-[#F5A623] focus:outline-none"
+                        />
                         <button
-                          onClick={() => {
-                            setEditingVehicle(vehicle);
-                            setIsEditVehicleOpen(true);
-                          }}
-                          className="font-mono text-[10px] text-[#A1A1A1] hover:text-[#F5A623] uppercase tracking-widest transition-colors"
+                          type="button"
+                          disabled={saving}
+                          onClick={savePhone}
+                          className="rounded-sm bg-[#F5A623] px-2.5 py-1 text-black"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPhone(false)}
+                          className="text-[#A1A1A1] hover:text-white"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-white/80">{profile.phone || "No phone set"}</span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPhone(true)}
+                          className="text-[#F5A623] hover:underline"
                         >
                           Edit
                         </button>
-                        <button
-                          onClick={() => {
-                            setVehicleToDelete(vehicle);
-                            setIsDeleteVehicleOpen(true);
-                          }}
-                          className="font-mono text-[10px] text-[#A1A1A1] hover:text-[#ca4754] uppercase tracking-widest transition-colors"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          onClick={() => {
-                            setBillingVehicleId(vehicle.id);
-                            setIsBillingOpen(true);
-                          }}
-                          className="font-mono text-[10px] text-[#A1A1A1] hover:text-[#D1D0C5] uppercase tracking-widest flex items-center gap-2 transition-colors group"
-                        >
-                          View Statement
-                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={openAddVehicle}
+                className="flex items-center gap-2 rounded-sm border border-[#F5A623]/40 bg-[#F5A623]/10 px-4 py-2 font-mono text-xs uppercase tracking-wider text-[#F5A623] hover:bg-[#F5A623] hover:text-black"
+              >
+                <PlusIcon className="h-4 w-4" /> Register Vehicle
+              </button>
+            </section>
+
+            <section className="space-y-4">
+              <h2 className="font-mono text-xs uppercase tracking-widest text-[#A1A1A1]">
+                Registered Vehicles ({profile.vehicles.length})
+              </h2>
+              {profile.vehicles.length === 0 ? (
+                <div className="rounded-sm border border-dashed border-white/10 p-10 text-center font-mono text-xs text-[#A1A1A1]">
+                  No vehicles registered yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {profile.vehicles.map((v) => {
+                    const b = billings[v.id];
+                    return (
+                      <div key={v.id} className="rounded-sm border border-white/10 bg-[#111111] p-5">
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <h3 className="text-lg font-medium text-white">
+                              {v.year} {v.make} {v.model}
+                            </h3>
+                            <p className="mt-1 font-mono text-xs text-[#F5A623]">{v.plate_number}</p>
+                            <p className="font-mono text-[11px] text-[#A1A1A1]">{v.color}</p>
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditVehicle(v)}
+                              className="p-1.5 text-[#A1A1A1] hover:text-white"
+                            >
+                              <PencilIcon className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(v)}
+                              className="p-1.5 text-[#A1A1A1] hover:text-red-400"
+                            >
+                              <TrashIcon className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3 font-mono text-xs">
+                          {b ? (
+                            <>
+                              <span className="text-[#A1A1A1]">
+                                Balance: <strong className="text-[#F5A623]">{formatLKR(b.balance_due)}</strong>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setBillingVehicleId(v.id)}
+                                className="text-[#F5A623] hover:underline"
+                              >
+                                View Statement →
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[#A1A1A1]">No active billing cycle</span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
-        </section>
-
-        {/* Global Billing Dialog */}
-        {billingVehicleId !== null && (
-          <Dialog open={isBillingOpen} onOpenChange={setIsBillingOpen}>
-            <DialogContent className="max-w-4xl bg-[#0B0B0B] border-[#1A1A1A] text-[#D1D0C5] p-0 overflow-hidden">
-              <DialogHeader className="p-10 border-b border-[#1A1A1A] bg-[#0B0B0B]">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <DialogTitle className="text-3xl font-medium tracking-tight text-white mb-2">
-                      Billing Statement
-                    </DialogTitle>
-                    <DialogDescription className="font-mono text-[10px] text-[#A1A1A1] uppercase tracking-widest">
-                      Vehicle: {profile?.vehicles.find(v => v.id === billingVehicleId)?.make} {profile?.vehicles.find(v => v.id === billingVehicleId)?.model} {"//"} {profile?.vehicles.find(v => v.id === billingVehicleId)?.plate_number}
-                    </DialogDescription>
-                  </div>
-                  <div className="text-right">
-                     <p className="font-mono text-[10px] text-[#A1A1A1] uppercase tracking-widest">Statement Date</p>
-                     <p className="font-mono text-xs text-[#D1D0C5] mt-1">{new Date().toISOString().split('T')[0]}</p>
-                  </div>
-                </div>
-              </DialogHeader>
-
-              <div className="p-10 max-h-[75vh] overflow-y-auto custom-scrollbar">
-                <div className="max-w-3xl mx-auto space-y-16">
-                  {/* Expenses Section */}
-                  <div className="space-y-8">
-                    <div className="flex justify-between items-end border-b border-[#1A1A1A] pb-4">
-                       <h4 className="font-mono text-xs uppercase tracking-[0.2em] text-[#A1A1A1]">Expenses</h4>
-                       <div className="text-right">
-                          <span className="font-mono text-[9px] text-[#A1A1A1] uppercase block mb-1">Total Expenses</span>
-                          <span className="text-2xl font-mono text-white">Rs. {(billings[billingVehicleId!]?.total_expenses ?? 0).toLocaleString()}</span>
-                       </div>
-                    </div>
-                    
-                    <div className="space-y-4">
-                      {billings[billingVehicleId!]?.expenses?.length > 0 ? (
-                        billings[billingVehicleId!].expenses.map((e: any) => (
-                          <div key={e.id} className="grid grid-cols-[100px_1fr_120px] gap-8 py-4 border-b border-[#1A1A1A]/20 font-mono text-[11px] hover:bg-white/[0.02] px-4 transition-colors">
-                            <span className="text-[#A1A1A1]">{e.date}</span>
-                            <span className="text-[#D1D0C5] uppercase">{e.description}</span>
-                            <span className="text-[#D1D0C5] text-right">Rs. {e.amount.toLocaleString()}</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="font-mono text-[10px] text-[#666] italic text-center py-8">No expenses recorded yet</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Payments Section */}
-                  <div className="space-y-8">
-                    <div className="flex justify-between items-end border-b border-[#1A1A1A] pb-4">
-                       <h4 className="font-mono text-xs uppercase tracking-[0.2em] text-[#A1A1A1]">Payments</h4>
-                    </div>
-                    
-                    <div className="space-y-4">
-                      {billings[billingVehicleId!]?.advances?.length > 0 ? (
-                        billings[billingVehicleId!].advances.map((a: any) => (
-                          <div key={a.id} className="grid grid-cols-[100px_1fr_120px] gap-8 py-4 border-b border-[#1A1A1A]/20 font-mono text-[11px] hover:bg-white/[0.02] px-4 transition-colors">
-                            <span className="text-[#A1A1A1]">{a.date}</span>
-                            <span className="text-emerald-400/70 uppercase">Payment - {a.description}</span>
-                            <span className="text-emerald-400 text-right">Rs. {a.amount.toLocaleString()}</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="font-mono text-[10px] text-[#666] italic text-center py-8">no payment history found</p>
-                      )}
-                    </div>
-
-                    <div className="flex justify-end pt-4">
-                       <div className="text-right">
-                          <span className="font-mono text-[9px] text-[#A1A1A1] uppercase block mb-1">Total Payments</span>
-                          <span className="text-2xl font-mono text-emerald-400">Rs. {(billings[billingVehicleId!]?.total_advances ?? 0).toLocaleString()}</span>
-                       </div>
-                    </div>
-                  </div>
-
-                  {/* Final Balance Settle */}
-                  <div className="pt-12 mt-12 border-t-2 border-[#1A1A1A] flex justify-between items-center bg-[#141414]/50 p-8 rounded-sm">
-                     <div>
-                        <h5 className="font-mono text-[10px] uppercase tracking-[0.3em] text-[#A1A1A1]">Outstanding Balance</h5>
-                        <p className="font-mono text-[9px] text-[#666] uppercase mt-1 italic font-medium">Monthly total</p>
-                     </div>
-                     <p className={`text-4xl font-mono tracking-tighter ${(billings[billingVehicleId!]?.balance_due ?? 0) > 0 ? "text-[#F5A623]" : "text-emerald-400"}`}>
-                        Rs. {(billings[billingVehicleId!]?.balance_due ?? 0).toLocaleString()}
-                     </p>
-                  </div>
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
         )}
-
-        {/* Add Vehicle Dialog */}
-        <Dialog open={isAddVehicleOpen} onOpenChange={setIsAddVehicleOpen}>
-          <DialogContent className="max-w-xl bg-[#0B0B0B] border-[#1A1A1A] text-[#D1D0C5] p-0 overflow-hidden shadow-2xl">
-            <DialogHeader className="p-8 border-b border-[#1A1A1A] bg-[#0B0B0B]">
-              <DialogTitle className="text-2xl font-medium tracking-tight text-white mb-2">
-                Register New Vehicle
-              </DialogTitle>
-              <p className="font-mono text-[10px] text-[#A1A1A1] uppercase tracking-widest">
-                Add a new vehicle to your profile
-              </p>
-            </DialogHeader>
-
-            <div className="p-8 space-y-6">
-              <div className="grid grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Make</label>
-                  <input
-                    placeholder="e.g. Toyota"
-                    value={newVehicle.make}
-                    onChange={(e) => setNewVehicle({ ...newVehicle, make: e.target.value })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Model</label>
-                  <input
-                    placeholder="e.g. Corolla"
-                    value={newVehicle.model}
-                    onChange={(e) => setNewVehicle({ ...newVehicle, model: e.target.value })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Year</label>
-                  <input
-                    type="number"
-                    value={newVehicle.year}
-                    onChange={(e) => setNewVehicle({ ...newVehicle, year: parseInt(e.target.value) })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Color</label>
-                  <input
-                    placeholder="e.g. Pearl White"
-                    value={newVehicle.color}
-                    onChange={(e) => setNewVehicle({ ...newVehicle, color: e.target.value })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-                <div className="col-span-2 space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Plate Number</label>
-                  <input
-                    placeholder="ABC-1234"
-                    value={newVehicle.plate_number}
-                    onChange={(e) => setNewVehicle({ ...newVehicle, plate_number: e.target.value })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all uppercase"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="p-8 border-t border-[#1A1A1A] flex justify-end gap-6">
-              <button
-                onClick={() => setIsAddVehicleOpen(false)}
-                className="font-mono text-[10px] text-[#A1A1A1] hover:text-[#D1D0C5] uppercase tracking-widest transition-colors"
-                disabled={adding}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleAddVehicle}
-                disabled={adding || !newVehicle.make || !newVehicle.model || !newVehicle.plate_number}
-                className="flex items-center gap-2 px-8 py-3 bg-[#F5A623] text-[#0B0B0B] font-mono text-[10px] font-bold uppercase tracking-widest rounded-sm hover:bg-[#D1D0C5] transition-all disabled:opacity-50"
-              >
-                {adding ? <ArrowPathIcon className="w-3 h-3 animate-spin" /> : <PlusIcon className="w-3 h-3" />}
-                Add Vehicle
-              </button>
-            </div>
-          </DialogContent>
-        </Dialog>
-
-        {/* Edit Vehicle Dialog */}
-        <Dialog open={isEditVehicleOpen} onOpenChange={setIsEditVehicleOpen}>
-          <DialogContent className="max-w-xl bg-[#0B0B0B] border-[#1A1A1A] text-[#D1D0C5] p-0 overflow-hidden shadow-2xl">
-            <DialogHeader className="p-8 border-b border-[#1A1A1A] bg-[#0B0B0B]">
-              <DialogTitle className="text-2xl font-medium tracking-tight text-white mb-2">
-                Edit Vehicle Details
-              </DialogTitle>
-              <p className="font-mono text-[10px] text-[#A1A1A1] uppercase tracking-widest">
-                Update information for your {editingVehicle?.make} {editingVehicle?.model}
-              </p>
-            </DialogHeader>
-
-            <div className="p-8 space-y-6">
-              <div className="grid grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Make</label>
-                  <input
-                    value={editingVehicle?.make || ""}
-                    onChange={(e) => editingVehicle && setEditingVehicle({ ...editingVehicle, make: e.target.value })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Model</label>
-                  <input
-                    value={editingVehicle?.model || ""}
-                    onChange={(e) => editingVehicle && setEditingVehicle({ ...editingVehicle, model: e.target.value })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Year</label>
-                  <input
-                    type="number"
-                    value={editingVehicle?.year || 0}
-                    onChange={(e) => editingVehicle && setEditingVehicle({ ...editingVehicle, year: parseInt(e.target.value) })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Plate Number</label>
-                  <input
-                    value={editingVehicle?.plate_number || ""}
-                    onChange={(e) => editingVehicle && setEditingVehicle({ ...editingVehicle, plate_number: e.target.value })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="font-mono text-[9px] text-[#A1A1A1] uppercase tracking-widest">Color</label>
-                  <input
-                    value={editingVehicle?.color || ""}
-                    onChange={(e) => editingVehicle && setEditingVehicle({ ...editingVehicle, color: e.target.value })}
-                    className="w-full bg-[#1A1A1A] border border-transparent focus:border-[#F5A623]/30 px-4 py-3 rounded-sm font-mono text-xs outline-none transition-all"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="p-8 border-t border-[#1A1A1A] flex justify-end gap-6">
-              <button
-                onClick={() => setIsEditVehicleOpen(false)}
-                className="font-mono text-[10px] text-[#A1A1A1] hover:text-[#D1D0C5] uppercase tracking-widest transition-colors"
-                disabled={adding}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleEditVehicle}
-                disabled={adding}
-                className="flex items-center gap-2 px-8 py-3 bg-[#F5A623] text-[#0B0B0B] font-mono text-[10px] font-bold uppercase tracking-widest rounded-sm hover:bg-[#D1D0C5] transition-all disabled:opacity-50"
-              >
-                {adding ? <ArrowPathIcon className="w-3 h-3 animate-spin" /> : null}
-                Update Vehicle
-              </button>
-            </div>
-          </DialogContent>
-        </Dialog>
-
-        {/* Delete Confirmation Dialog */}
-        <Dialog open={isDeleteVehicleOpen} onOpenChange={setIsDeleteVehicleOpen}>
-          <DialogContent className="max-w-md bg-[#0B0B0B] border-[#1A1A1A] text-[#D1D0C5] p-0 overflow-hidden shadow-2xl">
-            <DialogHeader className="p-8 border-b border-[#1A1A1A] bg-[#0B0B0B]">
-              <DialogTitle className="text-xl font-medium tracking-tight text-white mb-2">
-                Remove Vehicle
-              </DialogTitle>
-              <p className="font-mono text-[10px] text-[#A1A1A1] uppercase tracking-widest">
-                Confirm deletion from your account
-              </p>
-            </DialogHeader>
-
-            <div className="p-8 space-y-4">
-               <p className="text-sm text-[#A1A1A1] leading-relaxed">
-                  Are you sure you want to remove the **{vehicleToDelete?.make} {vehicleToDelete?.model}** ({vehicleToDelete?.plate_number})? This action cannot be undone.
-               </p>
-            </div>
-
-            <div className="p-8 border-t border-[#1A1A1A] flex justify-end gap-6">
-              <button
-                onClick={() => setIsDeleteVehicleOpen(false)}
-                className="font-mono text-[10px] text-[#A1A1A1] hover:text-[#D1D0C5] uppercase tracking-widest transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleDeleteVehicle}
-                disabled={deleting}
-                className="flex items-center gap-2 px-8 py-3 bg-[#ca4754] text-white font-mono text-[10px] font-bold uppercase tracking-widest rounded-sm hover:bg-rose-500 transition-all disabled:opacity-50"
-              >
-                {deleting ? <ArrowPathIcon className="w-3 h-3 animate-spin" /> : null}
-                Delete Permanently
-              </button>
-            </div>
-          </DialogContent>
-        </Dialog>
-
       </main>
+
+      <Modal
+        open={vehicleModal !== null}
+        onClose={() => setVehicleModal(null)}
+        title={vehicleModal === "edit" ? "Edit Vehicle" : "Register Vehicle"}
+      >
+        <form onSubmit={submitVehicle} className="space-y-3">
+          {(
+            [
+              ["make", "Make (e.g. Land Rover)"],
+              ["model", "Model (e.g. Defender 110)"],
+              ["plate_number", "Plate Number"],
+              ["color", "Color"],
+              ["image_url", "Image URL (optional)"],
+            ] as const
+          ).map(([field, label]) => (
+            <input
+              key={field}
+              required={field !== "image_url"}
+              placeholder={label}
+              value={vehicleForm[field]}
+              onChange={(e) => setVehicleForm({ ...vehicleForm, [field]: e.target.value })}
+              className="w-full rounded-sm border border-white/10 bg-black px-3 py-2 font-mono text-xs text-white focus:border-[#F5A623] focus:outline-none"
+            />
+          ))}
+          <input
+            type="number"
+            required
+            placeholder="Year"
+            value={vehicleForm.year}
+            onChange={(e) => setVehicleForm({ ...vehicleForm, year: Number(e.target.value) })}
+            className="w-full rounded-sm border border-white/10 bg-black px-3 py-2 font-mono text-xs text-white focus:border-[#F5A623] focus:outline-none"
+          />
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" onClick={() => setVehicleModal(null)} className="px-3 py-2 font-mono text-xs text-[#A1A1A1]">
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-sm bg-[#F5A623] px-4 py-2 font-mono text-xs uppercase text-black"
+            >
+              {saving ? "Saving..." : "Save"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        title="Remove Vehicle"
+        description={`Remove ${deleteTarget?.plate_number} from your garage?`}
+      >
+        <div className="flex justify-end gap-3">
+          <button type="button" onClick={() => setDeleteTarget(null)} className="px-3 py-2 font-mono text-xs text-[#A1A1A1]">
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={confirmDelete}
+            className="rounded-sm bg-red-600 px-4 py-2 font-mono text-xs uppercase text-white"
+          >
+            Delete
+          </button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={activeBilling !== null}
+        onClose={() => setBillingVehicleId(null)}
+        title={`Billing Statement · Vehicle #${billingVehicleId ?? ""}`}
+        maxWidth="max-w-2xl"
+      >
+        {activeBilling && (
+          <div className="space-y-4 font-mono text-xs">
+            <div className="grid grid-cols-3 gap-3 rounded-sm bg-black/50 p-3">
+              <div>
+                <div className="text-[10px] text-[#A1A1A1]">EXPENSES</div>
+                <div className="text-white">{formatLKR(activeBilling.total_expenses)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#A1A1A1]">ADVANCES</div>
+                <div className="text-emerald-400">{formatLKR(activeBilling.total_advances)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#A1A1A1]">BALANCE DUE</div>
+                <div className="text-[#F5A623]">{formatLKR(activeBilling.balance_due)}</div>
+              </div>
+            </div>
+            <div>
+              <h3 className="mb-2 text-[10px] uppercase text-[#A1A1A1]">Expenses</h3>
+              {(activeBilling.expenses || []).map((e) => (
+                <div key={e.id} className="flex justify-between border-b border-white/5 py-1.5">
+                  <span>{e.date} · {e.description}</span>
+                  <span>{formatLKR(e.amount)}</span>
+                </div>
+              ))}
+            </div>
+            <div>
+              <h3 className="mb-2 text-[10px] uppercase text-[#A1A1A1]">Advances</h3>
+              {(activeBilling.advances || []).map((a) => (
+                <div key={a.id} className="flex justify-between border-b border-white/5 py-1.5">
+                  <span>{a.date} · {a.description}</span>
+                  <span className="text-emerald-400">{formatLKR(a.amount)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
-  }
+}

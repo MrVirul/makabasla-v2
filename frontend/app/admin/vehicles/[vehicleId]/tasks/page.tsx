@@ -1,212 +1,135 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
-import {
-  ArrowLeftIcon,
-  PlusIcon,
-  PlayIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  WrenchScrewdriverIcon,
-  ClipboardDocumentListIcon
-} from "@heroicons/react/24/outline";
+import { ArrowLeftIcon, PlusIcon } from "@heroicons/react/24/outline";
+import { apiFetch, TASK_API, type Task } from "@/lib/api";
 
-interface Task {
-  ID: number;
-  vehicle_id: number;
-  task_number: string;
-  description: string;
-  status: string;
-}
+const STATUS_OPTIONS = ["pending", "start", "working on", "done"] as const;
 
 export default function VehicleTasksPage() {
-  const { data: session, status } = useSession();
-  const router = useRouter();
-  const params = useParams();
-  const vehicleId = params.vehicleId as string;
-
+  const { status } = useSession();
+  const { vehicleId } = useParams<{ vehicleId: string }>();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  
-  const [newTaskDesc, setNewTaskDesc] = useState("");
-  const [isCreating, setIsCreating] = useState(false);
+  const [description, setDescription] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  // Uses the API Gateway prefix for task-mgt-service
-  const API_BASE = "http://127.0.0.1:8080/api/task/api/v1";
-
-  const fetchTasks = async () => {
+  const load = useCallback(async () => {
+    setLoading(true);
     try {
-      setLoading(true);
-      const res = await fetch(`${API_BASE}/vehicles/${vehicleId}/tasks`);
-      if (!res.ok) throw new Error("failed to fetch tasks");
-      const data = await res.json();
-      setTasks(data || []);
-    } catch (err: any) {
-      setError(err.message);
+      setTasks((await apiFetch<Task[]>(`${TASK_API}/vehicles/${vehicleId}/tasks`)) || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to fetch tasks");
     } finally {
       setLoading(false);
     }
-  };
+  }, [vehicleId]);
 
   useEffect(() => {
-    if (status === "loading") return;
-    if (status === "unauthenticated") {
-      setError("unauthorized access. session required.");
+    if (status === "authenticated") load();
+    else if (status === "unauthenticated") {
+      setError("Unauthorized access.");
       setLoading(false);
-      return;
     }
-    fetchTasks();
-  }, [status, vehicleId]);
+  }, [status, load]);
 
   const createTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTaskDesc.trim()) return;
-
+    if (!description.trim()) return;
+    setSaving(true);
     try {
-      setIsCreating(true);
-      const res = await fetch(`${API_BASE}/vehicles/${vehicleId}/tasks`, {
+      await apiFetch(`${TASK_API}/vehicles/${vehicleId}/tasks`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description: newTaskDesc }),
+        body: JSON.stringify({ description }),
       });
-      if (!res.ok) throw new Error("failed to create task");
-      setNewTaskDesc("");
-      fetchTasks();
-    } catch (err: any) {
-      alert(err.message);
+      setDescription("");
+      await load();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to create task");
     } finally {
-      setIsCreating(false);
+      setSaving(false);
     }
   };
 
-  const updateStatus = async (taskId: number, newStatus: string) => {
+  const updateStatus = async (taskId: number, nextStatus: string) => {
     try {
-      const res = await fetch(`${API_BASE}/tasks/${taskId}/status`, {
+      await apiFetch(`${TASK_API}/tasks/${taskId}/status`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
+        body: JSON.stringify({ status: nextStatus }),
       });
-      if (!res.ok) throw new Error("failed to update status");
-      fetchTasks();
-    } catch (err: any) {
-      alert(err.message);
+      await load();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to update status");
     }
   };
-
-  const getStatusIcon = (s: string) => {
-    switch (s) {
-      case "pending": return <ClockIcon className="w-5 h-5 text-white/40" />;
-      case "start": return <PlayIcon className="w-5 h-5 text-[#F5A623]" />;
-      case "working on": return <WrenchScrewdriverIcon className="w-5 h-5 text-blue-400" />;
-      case "done": return <CheckCircleIcon className="w-5 h-5 text-green-400" />;
-      default: return <ClockIcon className="w-5 h-5" />;
-    }
-  };
-
-  const getStatusColor = (s: string) => {
-    switch (s) {
-      case "pending": return "bg-white/[0.03] text-[#cfcfcf]/50 border-white/5";
-      case "start": return "bg-amber-900/20 text-amber-500 border-amber-900/30";
-      case "working on": return "bg-[#F5A623]/10 text-[#F5A623] border-[#F5A623]/20 shadow-[0_0_10px_rgba(245,166,35,0.1)]";
-      case "done": return "bg-emerald-950/30 text-emerald-500/80 border-emerald-900/30";
-      default: return "bg-white/[0.03] text-white/50 border-white/5";
-    }
-  };
-
-  const statusOptions = ["pending", "start", "working on", "done"];
 
   return (
-    <div className="min-h-screen bg-[#0B0B0B] text-[#CFCFCF]/50 font-sans tracking-tight">
-      <div className="max-w-[800px] mx-auto p-12 animate-in fade-in duration-700">
-        
-        <button 
-          onClick={() => router.push("/admin/vehicles")}
-          className="flex items-center gap-2 font-mono text-xs text-white/40 hover:text-white transition-colors mb-10 group"
-        >
-          <ArrowLeftIcon className="w-3 h-3 group-hover:-translate-x-1 transition-transform" />
-          back to registry
-        </button>
+    <div className="mx-auto min-h-screen max-w-3xl space-y-8 bg-[#0B0B0B] p-10 text-[#D1D0C5]">
+      <Link href="/admin/vehicles" className="inline-flex items-center gap-2 font-mono text-xs text-white/50 hover:text-white">
+        <ArrowLeftIcon className="h-3.5 w-3.5" /> Back to Registry
+      </Link>
 
-        <div className="mb-12 border-b border-white/5 pb-8">
-          <h1 className="text-3xl font-medium text-white/90">vehicle tasks</h1>
-          <p className="text-sm mt-3 opacity-60 font-mono">registry profile: {vehicleId}</p>
-        </div>
-
-        {error && (
-          <div className="mb-8 font-mono text-red-400 bg-red-900/10 px-4 py-3 rounded-md text-sm border border-red-900/20">
-            {error}
-          </div>
-        )}
-
-        {/* Create Task Form */}
-        <form onSubmit={createTask} className="mb-12 bg-white/[0.02] p-6 rounded-md border border-white/5">
-          <h2 className="text-sm font-medium text-white/80 mb-4 flex items-center gap-2">
-            <PlusIcon className="w-4 h-4 text-[#F5A623]" /> initialize new task
-          </h2>
-          <div className="flex flex-col sm:flex-row gap-4">
-            <input
-              type="text"
-              placeholder="task description..."
-              value={newTaskDesc}
-              onChange={e => setNewTaskDesc(e.target.value)}
-              className="flex-1 bg-white/[0.03] text-white px-4 py-2.5 rounded-md border border-transparent outline-none ring-0 placeholder:text-white/20 focus:bg-white/5 focus:border-[#F5A623]/20 focus:ring-1 focus:ring-[#F5A623] transition-all font-mono text-sm"
-              required
-            />
-            <button
-              type="submit"
-              disabled={isCreating}
-              className="font-mono text-xs bg-[#F5A623]/10 text-[#F5A623] border border-[#F5A623]/20 px-6 py-2.5 rounded-md hover:bg-[#F5A623] hover:text-black transition-all disabled:opacity-50 whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-[#F5A623]"
-            >
-              {isCreating ? "saving..." : "create check-in"}
-            </button>
-          </div>
-        </form>
-
-        {loading ? (
-          <div className="space-y-4">
-            {[1, 2, 3].map(i => <div key={i} className="h-24 rounded-md bg-white/[0.02] animate-pulse" />)}
-          </div>
-        ) : tasks?.length === 0 ? (
-          <div className="py-16 flex flex-col items-center justify-center text-center border border-dashed border-white/10 rounded-md">
-             <ClipboardDocumentListIcon className="w-8 h-8 text-white/10 mb-4" />
-             <p className="font-mono text-sm text-white/30">no tasks registered</p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {tasks?.map(t => (
-              <div key={t.ID} className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 bg-white/[0.02] p-6 rounded-md hover:bg-white/[0.04] transition-colors border border-white/5">
-                <div className="flex items-start gap-4 flex-1">
-                  <div className="mt-1">
-                    {getStatusIcon(t.status)}
-                  </div>
-                  <div>
-                    <h3 className="text-white/90 text-sm font-medium mb-1">{t.description}</h3>
-                    <span className="font-mono text-xs text-white/30">{t.task_number}</span>
-                  </div>
-                </div>
-                
-                <div className="flex items-center gap-2">
-                  <select 
-                    value={t.status}
-                    onChange={(e) => updateStatus(t.ID, e.target.value)}
-                    className={`appearance-none bg-transparent font-mono text-xs px-3 py-1.5 rounded-sm border ${getStatusColor(t.status)} cursor-pointer outline-none hover:brightness-125 transition-all w-32`}
-                  >
-                    {statusOptions.map(opt => (
-                      <option key={opt} value={opt} className="bg-[#0B0B0B] text-white">
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
+      <div className="border-b border-white/10 pb-6">
+        <h1 className="text-3xl font-medium text-white">Vehicle Tasks</h1>
+        <p className="mt-2 font-mono text-xs text-[#A1A1A1]">Vehicle ID: #{vehicleId}</p>
       </div>
+
+      {error && (
+        <div className="rounded-sm border border-red-500/30 bg-red-500/10 p-3 font-mono text-xs text-red-400">
+          {error}
+        </div>
+      )}
+
+      <form onSubmit={createTask} className="flex gap-3 rounded-sm border border-white/10 bg-[#111111] p-4">
+        <input
+          required
+          placeholder="New task description..."
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          className="flex-1 rounded-sm border border-white/10 bg-black px-3 py-2 font-mono text-xs text-white focus:border-[#F5A623] focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={saving}
+          className="inline-flex items-center gap-1.5 rounded-sm bg-[#F5A623] px-4 py-2 font-mono text-xs uppercase text-black disabled:opacity-50"
+        >
+          <PlusIcon className="h-4 w-4" /> Add Task
+        </button>
+      </form>
+
+      {loading ? (
+        <div className="h-32 animate-pulse rounded-sm bg-white/5" />
+      ) : tasks.length === 0 ? (
+        <div className="rounded-sm border border-dashed border-white/10 p-10 text-center font-mono text-xs text-[#A1A1A1]">
+          No tasks registered.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {tasks.map((t) => (
+            <div key={t.ID} className="flex items-center justify-between gap-4 rounded-sm border border-white/10 bg-[#111111] p-4">
+              <div>
+                <p className="text-sm text-white">{t.description}</p>
+                <span className="font-mono text-[11px] text-[#A1A1A1]">{t.task_number}</span>
+              </div>
+              <select
+                value={t.status}
+                onChange={(e) => updateStatus(t.ID, e.target.value)}
+                className="rounded-sm border border-white/15 bg-black px-3 py-1.5 font-mono text-xs text-[#F5A623]"
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
